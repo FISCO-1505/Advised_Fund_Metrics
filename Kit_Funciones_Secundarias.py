@@ -929,7 +929,7 @@ def crear_excel(large_name_port,cols_name,total_portafolio,start_prices, final_p
     elif port[5:6] == "8":
         titulo = "PORTAFOLIO CRECIMIENTO"
         subtitulo = "BALANCEADO (Port-8)"
-        tipo_sub = "Balanceado"
+        tipo_sub = "Crecimiento Balanceado"
 
     options = {'nan_inf_to_errors': True}
     with pd.ExcelWriter(output, engine="xlsxwriter", engine_kwargs={'options': options}) as writer:
