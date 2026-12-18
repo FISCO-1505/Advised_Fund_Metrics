@@ -212,15 +212,19 @@ def validar_estructura_excel(archivo):
         # Validar que existan las columnas requeridas
         if not all(c in df_pce.columns for c in cols_pce):
             return False, f"Sheet 'PCE Prices' must have columns: {cols_pce}"
-        
-        #Validar que la columna 'Date' se pueda parsear como fecha y no tenga nulos
-        try:
-            pd.to_datetime(df_pce["Date"])
-        except Exception:
-            return False, "Sheet 'PCE Prices': 'Date' column has invalid date formats."
-            
+
+        #Validar que 'Date' venga nativamente como datetime desde Excel (evita TypeError en calendar)
+        if not pd.api.types.is_datetime64_any_dtype(df_pce["Date"]):
+            return False, "Sheet 'PCE Prices': 'Date' column must be formatted as Date in Excel (not text)."
+
+        #Validar que 'Date' no tenga celdas vacías (NaT)
+        if df_pce["Date"].isnull().any():
+            return False, "Sheet 'PCE Prices': 'Date' column contains empty/null values."
+
+        # 4. Validar que 'PCE CORE Index' no tenga nulos
         if df_pce["PCE CORE Index"].isnull().any():
             return False, "Sheet 'PCE Prices': 'PCE CORE Index' column contains empty/null values."
+
 
         # --- VALIDACIÓN HOJA: Matrix ---
         df_matrix = pd.read_excel(xls, "Matrix")
@@ -822,17 +826,24 @@ def generar_grafico_linea_suave(df_port, df_bmrk, nombre_port):
         x = mdates.date2num(df.index)
         y = df.values*100
         x_new = np.linspace(x.min(), x.max(), 300) 
-        spl = make_interp_spline(x, y, k=3)
+        spl = make_interp_spline(x, y, k=2)
         y_smooth = spl(x_new)
         return x_new, y_smooth
 
-    # 1. Graficar datos suavizados
-    x_p, y_p = suavizar_datos(df_port)
+    # 1. Graficar datos suavizados (se inserta un cero para que el gráfico comience desde cero)
+    fecha_inicio = df_port.index.min() - pd.Timedelta(days=1)
+    df_port_graf = pd.concat([pd.Series([0.0], index=[fecha_inicio]), df_port])
+
+    x_p, y_p = suavizar_datos(df_port_graf)
     ax.plot(x_p, y_p, color='#203764', label=legend_indice, linewidth=2.2, antialiased=True, zorder=3)
     
     if df_bmrk is not None:
-        x_b, y_b = suavizar_datos(df_bmrk)
+        df_bmrk_graf = pd.concat([pd.Series([0.0], index=[fecha_inicio]), df_bmrk])
+        x_b, y_b = suavizar_datos(df_bmrk_graf)
         ax.plot(x_b, y_b, color='#D3D3D3', label=legend_bmrk, linewidth=1.5, alpha=0.8, zorder=2)
+
+    # Eliminar el espacio vacío al inicio y al final del eje X
+    ax.margins(x=0.015)
 
     # 2. Resaltar el eje 0 (Línea de base)
     ax.axhline(0, color='#808080', linewidth=1.2, zorder=1) # Gris medio
@@ -842,14 +853,19 @@ def generar_grafico_linea_suave(df_port, df_bmrk, nombre_port):
     ax.yaxis.set_major_formatter(mtick.FormatStrFormatter('%.1f%%'))
     # Si tus datos están en 0.105 para 10.5%, usa: mtick.PercentFormatter(1.0, decimals=1)
 
-    # 4. Formato del Eje X (Fechas con inclinación y más frecuencia)
-    ax.xaxis.set_major_formatter(mdates.DateFormatter('%d-%b'))
-    # Forzamos a que aparezcan más etiquetas (ej. cada 7 días o ajuste automático más denso)
-    # ax.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=12)) 
+    # 4. Formato del Eje X (Intervalo en días dinámico según tamaño de imagen y rango)
+    ancho_fig = fig.get_size_inches()[0]
+    max_etiquetas = int(ancho_fig * 2.6)  # ~19 etiquetas máximo en ancho 12 (sube o baja este 1.8)
 
-    # Configuramos el localizador para que sea cada 2 días
-    ax.xaxis.set_major_locator(mdates.DayLocator(interval=7))
-    
+    # Calculamos el total de días reales entre el inicio y el fin
+    dias_totales = (df_port.index.max() - df_port.index.min()).days
+
+    # Calculamos cada cuántos días poner una etiqueta para no pasar max_etiquetas
+    intervalo_dias = max(1, int(np.ceil(dias_totales / max_etiquetas)))
+
+    ax.xaxis.set_major_locator(mdates.DayLocator(interval=intervalo_dias))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%d-%b'))
+
     # Inclinación ligera de las fechas
     plt.setp(ax.get_xticklabels(), rotation=30, ha="right")
 
